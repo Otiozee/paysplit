@@ -10,8 +10,6 @@ services:
         value: production
       - key: PORT
         value: 8080
-      - key: BASE_URL
-        value: https://paysplit-api.onrender.com
       - key: DATA_DIR
         value: /tmp
       - key: DATABASE_PATH

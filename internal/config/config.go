@@ -75,7 +75,7 @@ func Load() (*Config, error) {
 	c := &Config{
 		Env:      env("APP_ENV", "development"),
 		Port:     env("PORT", "8080"),
-		BaseURL:  strings.TrimRight(env("BASE_URL", "http://localhost:8080"), "/"),
+		BaseURL:  strings.TrimRight(env("BASE_URL", env("RENDER_EXTERNAL_URL", "http://localhost:8080")), "/"),
 		DataDir:  env("DATA_DIR", "./data"),
 		DBPath:   env("DATABASE_PATH", "./data/paysplit.db"),
 		LogLevel: env("LOG_LEVEL", "info"),
