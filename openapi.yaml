@@ -1,0 +1,770 @@
+openapi: 3.0.3
+info:
+  title: PaySplit API
+  version: 1.0.0
+  description: |
+    Salary auto-splitting API. Responses use the envelope
+    `{ success, data, error, meta }`; lists include `meta.page`.
+    Monetary values are integer minor units (kobo for NGN).
+servers:
+  - url: http://localhost:8080
+    description: Local
+security:
+  - bearerAuth: []
+tags:
+  - name: Auth
+  - name: Profile
+  - name: KYC
+  - name: Money
+  - name: Splits
+  - name: Transactions
+  - name: Admin
+  - name: Webhooks
+
+paths:
+  /healthz:
+    get:
+      security: []
+      summary: Liveness probe
+      responses: { "200": { description: OK } }
+  /readyz:
+    get:
+      security: []
+      summary: Readiness probe
+      responses:
+        "200": { description: Ready }
+        "503": { description: Database unavailable }
+
+  /v1/auth/register:
+    post:
+      tags: [Auth]
+      security: []
+      summary: Register an account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [firstName, lastName, email, password, country, phone]
+              properties:
+                firstName: { type: string }
+                lastName: { type: string }
+                email: { type: string, format: email }
+                password: { type: string, minLength: 8 }
+                confirmPassword: { type: string, minLength: 8 }
+                country: { type: string, example: NG }
+                phone: { type: string, example: "+2348012345678" }
+      responses:
+        "201":
+          description: Created; verification email sent
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserEnvelope" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/auth/verify-email:
+    get:
+      tags: [Auth]
+      security: []
+      summary: Verify email via link token
+      parameters:
+        - { in: query, name: token, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Verified }
+        "400": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [Auth]
+      security: []
+      summary: Verify email via JSON token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties: { token: { type: string } }
+      responses:
+        "200": { description: Verified }
+        "400": { $ref: "#/components/responses/Error" }
+  /v1/auth/resend-verification:
+    post:
+      tags: [Auth]
+      security: []
+      summary: Resend verification email
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [email], properties: { email: { type: string, format: email } } }
+      responses:
+        "200": { description: Sent (or silently accepted) }
+  /v1/auth/login:
+    post:
+      tags: [Auth]
+      security: []
+      summary: Sign in
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        "200":
+          description: Session token
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          token: { type: string }
+                          expiresAt: { type: integer, format: int64 }
+                          user: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Error" }
+  /v1/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Revoke the current session
+      responses: { "204": { description: Logged out } }
+  /v1/auth/forgot-password:
+    post:
+      tags: [Auth]
+      security: []
+      summary: Request a reset link
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [email], properties: { email: { type: string } } }
+      responses: { "200": { description: Accepted } }
+  /v1/auth/reset-password:
+    post:
+      tags: [Auth]
+      security: []
+      summary: Reset password with a token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, newPassword]
+              properties:
+                token: { type: string }
+                newPassword: { type: string }
+      responses:
+        "200": { description: Reset }
+        "400": { $ref: "#/components/responses/Error" }
+
+  /v1/me:
+    get:
+      tags: [Profile]
+      summary: Current user
+      responses: { "200": { $ref: "#/components/responses/User" } }
+    patch:
+      tags: [Profile]
+      summary: Update profile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                firstName: { type: string }
+                lastName: { type: string }
+                country: { type: string }
+                phone: { type: string }
+      responses: { "200": { $ref: "#/components/responses/User" } }
+  /v1/me/password:
+    post:
+      tags: [Profile]
+      summary: Change password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, newPassword]
+              properties:
+                currentPassword: { type: string }
+                newPassword: { type: string }
+      responses: { "200": { description: Changed } }
+  /v1/me/salary-day:
+    put:
+      tags: [Profile]
+      summary: Set expected salary day (1-31)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties: { salaryDay: { type: integer, minimum: 1, maximum: 31, nullable: true } }
+      responses: { "200": { $ref: "#/components/responses/User" } }
+  /v1/me/notifications:
+    patch:
+      tags: [Profile]
+      summary: Update notification preferences
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                emailNotifications: { type: boolean }
+                securityNotifications: { type: boolean }
+      responses: { "200": { $ref: "#/components/responses/User" } }
+  /v1/me/export:
+    get:
+      tags: [Profile]
+      summary: Download personal data as JSON
+      responses:
+        "200":
+          description: Personal data export
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  exportedAt: { type: integer }
+                  user: { type: object }
+                  kyc: { type: object }
+                  salaryAccount: { type: object }
+                  wallets: { type: array, items: { type: object } }
+                  beneficiaries: { type: array, items: { type: object } }
+                  splitRules: { type: array, items: { type: object } }
+                  splitExecutions: { type: array, items: { type: object } }
+                  transactions: { type: array, items: { type: object } }
+                  notifications: { type: array, items: { type: object } }
+  /v1/dashboard:
+    get:
+      tags: [Profile]
+      summary: Dashboard summary
+      responses: { "200": { description: Dashboard } }
+
+  /v1/kyc:
+    get:
+      tags: [KYC]
+      summary: KYC status
+      responses: { "200": { description: KYC status } }
+    post:
+      tags: [KYC]
+      summary: Submit identity verification
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [idType, idNumber, firstName, lastName]
+              properties:
+                idType: { type: string, enum: [bvn, nin] }
+                idNumber: { type: string }
+                firstName: { type: string }
+                lastName: { type: string }
+                dob: { type: string, example: "1990-01-01" }
+                selfieImage:
+                  type: string
+                  format: byte
+                  description: Required when KYC_PROVIDER=dojah; base64-encoded selfie image.
+      responses: { "200": { description: KYC status } }
+  /v1/kyc/liveness:
+    get:
+      tags: [KYC]
+      summary: Provider and required KYC request fields
+      responses: { "200": { description: Liveness submission requirements } }
+  /v1/kyc/verify-otp:
+    post:
+      tags: [KYC]
+      summary: Confirm provider OTP
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [otp], properties: { otp: { type: string } } }
+      responses: { "200": { description: KYC status } }
+
+  /v1/salary-account:
+    get:
+      tags: [Money]
+      summary: Salary account details
+      responses: { "200": { description: Salary account } }
+    post:
+      tags: [Money]
+      summary: Provision salary account (requires approved KYC)
+      responses:
+        "201": { description: Provisioned }
+        "403": { $ref: "#/components/responses/Error" }
+  /v1/salary-account/payments:
+    get:
+      tags: [Money]
+      summary: Salary credits
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses: { "200": { description: Salary payments } }
+
+  /v1/wallets:
+    get:
+      tags: [Money]
+      summary: List wallets
+      parameters:
+        - { in: query, name: includeArchived, schema: { type: boolean } }
+      responses: { "200": { description: Wallets } }
+    post:
+      tags: [Money]
+      summary: Create wallet
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, category]
+              properties:
+                name: { type: string }
+                category:
+                  type: string
+                  enum: [savings, emergency, rent, bills, education, travel, investment, other]
+                targetAmount: { type: integer, format: int64 }
+                description: { type: string }
+      responses: { "201": { description: Created } }
+  /v1/wallets/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      tags: [Money]
+      summary: Wallet details
+      responses: { "200": { description: Wallet } }
+    patch:
+      tags: [Money]
+      summary: Update wallet
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                category: { type: string }
+                targetAmount: { type: integer, nullable: true }
+                description: { type: string }
+                status: { type: string, enum: [active, archived] }
+      responses: { "200": { description: Updated } }
+  /v1/wallets/{id}/transactions:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      tags: [Money]
+      summary: Wallet activity
+      responses: { "200": { description: Transactions } }
+  /v1/wallets/{id}/move-to-salary:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      tags: [Money]
+      summary: Move wallet balance back to salary
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [amount], properties: { amount: { type: integer, format: int64 } } }
+      responses: { "201": { description: Internal movement recorded } }
+
+  /v1/banks:
+    get:
+      tags: [Money]
+      summary: Supported banks
+      responses: { "200": { description: Banks } }
+  /v1/beneficiaries/resolve:
+    get:
+      tags: [Money]
+      summary: Resolve a bank account
+      parameters:
+        - { in: query, name: bankCode, required: true, schema: { type: string } }
+        - { in: query, name: accountNumber, required: true, schema: { type: string } }
+      responses: { "200": { description: Resolved account name } }
+  /v1/beneficiaries:
+    get:
+      tags: [Money]
+      summary: List beneficiaries
+      responses: { "200": { description: Beneficiaries } }
+    post:
+      tags: [Money]
+      summary: Create beneficiary
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, category, bankCode, accountNumber]
+              properties:
+                name: { type: string }
+                category: { type: string }
+                bankCode: { type: string }
+                accountNumber: { type: string }
+                narration: { type: string }
+      responses: { "201": { description: Created } }
+  /v1/beneficiaries/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      tags: [Money]
+      summary: Beneficiary details
+      responses: { "200": { description: Beneficiary } }
+    patch:
+      tags: [Money]
+      summary: Update beneficiary
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                category: { type: string }
+                bankCode: { type: string }
+                accountNumber: { type: string }
+                narration: { type: string }
+                status: { type: string }
+      responses: { "200": { description: Updated } }
+    delete:
+      tags: [Money]
+      summary: Archive beneficiary
+      responses: { "204": { description: Archived } }
+  /v1/beneficiaries/{id}/transfers:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      tags: [Money]
+      summary: Beneficiary transfer history
+      responses: { "200": { description: Transfers } }
+
+  /v1/split-rules:
+    get:
+      tags: [Splits]
+      summary: List rules
+      parameters:
+        - { in: query, name: status, schema: { type: string, enum: [draft, active, paused] } }
+      responses: { "200": { description: Rules } }
+    post:
+      tags: [Splits]
+      summary: Create rule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RuleInput" }
+      responses: { "201": { description: Created } }
+  /v1/split-rules/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      tags: [Splits]
+      summary: Rule details
+      responses: { "200": { description: Rule } }
+    patch:
+      tags: [Splits]
+      summary: Update rule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RuleInput" }
+      responses: { "200": { description: Updated } }
+    delete:
+      tags: [Splits]
+      summary: Delete rule
+      responses: { "204": { description: Deleted } }
+
+  /v1/splits/preview:
+    post:
+      tags: [Splits]
+      summary: Preview allocations
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { baseAmount: { type: integer, format: int64 } } }
+      responses: { "200": { description: Preview } }
+  /v1/splits/run-now:
+    post:
+      tags: [Splits]
+      summary: Execute remaining unallocated salary
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      responses:
+        "201": { description: Execution created }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/splits/executions:
+    get:
+      tags: [Splits]
+      summary: Execution history
+      responses: { "200": { description: Executions } }
+  /v1/splits/executions/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      tags: [Splits]
+      summary: Execution breakdown
+      responses: { "200": { description: Execution } }
+
+  /v1/transfers/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      tags: [Transactions]
+      summary: Transfer status
+      responses: { "200": { description: Transfer } }
+  /v1/transactions:
+    get:
+      tags: [Transactions]
+      summary: Transaction history
+      parameters:
+        - { in: query, name: type, schema: { type: string } }
+        - { in: query, name: status, schema: { type: string } }
+        - { in: query, name: q, schema: { type: string } }
+        - { in: query, name: destinationId, schema: { type: string } }
+        - { in: query, name: from, schema: { type: string, format: date } }
+        - { in: query, name: to, schema: { type: string, format: date } }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses: { "200": { description: Transactions } }
+  /v1/transactions/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      tags: [Transactions]
+      summary: Transaction details
+      responses: { "200": { description: Transaction with ledger entries } }
+  /v1/transactions/{id}/receipt:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      tags: [Transactions]
+      summary: PDF receipt
+      responses:
+        "200":
+          description: PDF
+          content: { application/pdf: { schema: { type: string, format: binary } } }
+  /v1/statements:
+    get:
+      tags: [Transactions]
+      summary: CSV statement
+      parameters:
+        - { in: query, name: from, schema: { type: string, format: date } }
+        - { in: query, name: to, schema: { type: string, format: date } }
+      responses:
+        "200":
+          description: CSV
+          content: { text/csv: { schema: { type: string } } }
+  /v1/statements/pdf:
+    get:
+      tags: [Transactions]
+      summary: PDF statement with transaction details and totals by type and currency
+      parameters:
+        - { in: query, name: from, schema: { type: string, format: date } }
+        - { in: query, name: to, schema: { type: string, format: date } }
+      responses:
+        "200":
+          description: PDF
+          content: { application/pdf: { schema: { type: string, format: binary } } }
+
+  /v1/notifications:
+    get:
+      tags: [Transactions]
+      summary: Notifications
+      responses: { "200": { description: Notifications } }
+  /v1/notifications/{id}/read:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      tags: [Transactions]
+      summary: Mark notification read
+      responses: { "204": { description: Marked } }
+  /v1/notifications/read-all:
+    post:
+      tags: [Transactions]
+      summary: Mark all read
+      responses: { "204": { description: Marked } }
+
+  /v1/admin/me:
+    get: { tags: [Admin], summary: Admin profile, responses: { "200": { $ref: "#/components/responses/User" } } }
+  /v1/admin/overview:
+    get: { tags: [Admin], summary: Platform overview, responses: { "200": { description: Overview } } }
+  /v1/admin/users:
+    get:
+      tags: [Admin]
+      summary: Search users
+      parameters:
+        - { in: query, name: q, schema: { type: string } }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses: { "200": { description: Users } }
+  /v1/admin/users/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      tags: [Admin]
+      summary: User inspection (accounts, destinations, rules, executions)
+      responses: { "200": { description: User detail } }
+  /v1/admin/users/{id}/run-split:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      tags: [Admin]
+      summary: Run a manual split for a user
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      responses: { "201": { description: Execution } }
+  /v1/admin/salary-transactions:
+    get: { tags: [Admin], summary: All salary transactions, responses: { "200": { description: List } } }
+  /v1/admin/executions:
+    get: { tags: [Admin], summary: All split executions, responses: { "200": { description: List } } }
+  /v1/admin/audit-logs:
+    get: { tags: [Admin], summary: Audit trail, responses: { "200": { description: List } } }
+  /v1/admin/payins:
+    post:
+      tags: [Admin]
+      summary: Initiate a salary pay-in
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId, amount]
+              properties:
+                userId: { type: string }
+                amount: { type: integer, format: int64 }
+      responses:
+        "201": { description: Run created (sandbox auto-confirms) }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/admin/payins/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    get:
+      tags: [Admin]
+      summary: Inspect a pay-in run
+      responses: { "200": { description: Run } }
+
+  /v1/webhooks/hepaid:
+    post:
+      security: []
+      tags: [Webhooks]
+      summary: HePaid event callback (HMAC verified)
+      responses: { "200": { description: Received } }
+  /v1/webhooks/hepaid/return:
+    get:
+      security: []
+      tags: [Webhooks]
+      summary: Checkout return URL
+      responses: { "200": { description: Received } }
+  /v1/webhooks/kyc:
+    post:
+      security: []
+      tags: [Webhooks]
+      summary: KYC decision callback
+      responses: { "200": { description: Received } }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+
+  parameters:
+    Id:
+      in: path
+      name: id
+      required: true
+      schema: { type: string }
+    Limit:
+      in: query
+      name: limit
+      schema: { type: integer, default: 20, maximum: 100 }
+    Offset:
+      in: query
+      name: offset
+      schema: { type: integer, default: 0 }
+    IdempotencyKey:
+      in: header
+      name: Idempotency-Key
+      required: true
+      schema: { type: string }
+
+  responses:
+    User:
+      description: User
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/UserEnvelope" }
+    Error:
+      description: Error envelope
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Envelope" }
+
+  schemas:
+    Envelope:
+      type: object
+      properties:
+        success: { type: boolean }
+        data: { nullable: true }
+        error:
+          type: object
+          properties:
+            code: { type: string }
+            message: { type: string }
+            details: { nullable: true }
+        meta:
+          type: object
+          properties:
+            requestId: { type: string }
+            page:
+              type: object
+              properties:
+                limit: { type: integer }
+                offset: { type: integer }
+                total: { type: integer, format: int64 }
+                hasMore: { type: boolean }
+    UserEnvelope:
+      allOf:
+        - $ref: "#/components/schemas/Envelope"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/User" }
+    User:
+      type: object
+      properties:
+        id: { type: string }
+        firstName: { type: string }
+        lastName: { type: string }
+        email: { type: string }
+        role: { type: string, enum: [user, admin] }
+        country: { type: string }
+        phone: { type: string }
+        emailVerifiedAt: { type: integer, format: int64, nullable: true }
+        kycStatus:
+          type: string
+          enum: [not_started, in_progress, pending_review, action_required, approved, rejected, re_verification_required]
+        expectedSalaryDay: { type: integer, nullable: true }
+        emailNotifications: { type: boolean }
+        securityNotifications: { type: boolean }
+        status: { type: string }
+        createdAt: { type: integer, format: int64 }
+        updatedAt: { type: integer, format: int64 }
+    RuleInput:
+      type: object
+      required: [name, destinationType, destinationId, allocationMethod]
+      properties:
+        name: { type: string }
+        destinationType: { type: string, enum: [wallet, beneficiary] }
+        destinationId: { type: string }
+        allocationMethod: { type: string, enum: [fixed, percentage] }
+        fixedAmount: { type: integer, format: int64 }
+        percentage: { type: number, minimum: 0, maximum: 100 }
+        percentageBps: { type: integer, format: int64 }
+        priority: { type: integer, minimum: 1, maximum: 10 }
+        status: { type: string, enum: [draft, active, paused] }

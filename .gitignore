@@ -1,0 +1,20 @@
+# Secrets & local state
+.env
+.env.*
+!.env.example
+data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+
+# Build output
+/bin/
+/dist/
+coverage.out
+*.test
+
+# OS/editor
+.DS_Store
+.idea/
+.vscode/

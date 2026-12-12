@@ -1,0 +1,24 @@
+services:
+  api:
+    build: .
+    image: paysplit-api:local
+    env_file:
+      - .env
+    environment:
+      DATA_DIR: /data
+      DATABASE_PATH: /data/paysplit.db
+      PORT: "8080"
+    ports:
+      - "8080:8080"
+    volumes:
+      - paysplit-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/readyz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  paysplit-data:
