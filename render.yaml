@@ -11,9 +11,9 @@ services:
       - key: PORT
         value: 8080
       - key: DATA_DIR
-        value: /var/data
+        value: /tmp
       - key: DATABASE_PATH
-        value: /var/data/paysplit.db
+        value: /tmp/paysplit.db
       - key: APP_ENCRYPTION_KEY
         generateValue: true
       - key: TOKEN_PEPPER
@@ -44,7 +44,3 @@ services:
         value: Operator
       - key: ADMIN_PHONE
         value: +2348000000000
-    disk:
-      name: paysplit-data
-      mountPath: /var/data
-      sizeGB: 1
