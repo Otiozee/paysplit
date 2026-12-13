@@ -116,18 +116,25 @@ func (s *Service) notify(ctx context.Context, q store.Q, userID, kind, title, bo
 // mailUser sends transactional email best-effort. force bypasses the user's
 // marketing preference for security messages.
 func (s *Service) mailUser(ctx context.Context, u *model.User, msg email.Message, force bool) {
-	if u == nil || u.Email == "" {
+	if err := s.mailUserResult(ctx, u, msg, force); err != nil {
 		return
 	}
+}
+
+func (s *Service) mailUserResult(ctx context.Context, u *model.User, msg email.Message, force bool) error {
+	if u == nil || u.Email == "" {
+		return nil
+	}
 	if !force && !u.EmailNotifications {
-		return
+		return nil
 	}
 	msg.To = u.Email
 	if err := s.mail.Send(ctx, msg); err != nil {
 		s.log.WarnContext(ctx, "email delivery failed", slog.String("to", u.Email), slog.String("subject", msg.Subject), slog.Any("error", err))
-		return
+		return err
 	}
 	s.log.InfoContext(ctx, "email delivered", slog.String("to", u.Email), slog.String("subject", msg.Subject))
+	return nil
 }
 
 // ---- validation helpers ----

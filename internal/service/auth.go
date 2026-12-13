@@ -195,7 +195,9 @@ func (s *Service) ResendVerification(ctx context.Context, rawEmail, ip string) e
 	if err != nil {
 		return s.txErr(ctx, "resend_verification", err)
 	}
-	s.mailUser(ctx, u, email.VerificationMessage(u.FirstName, s.verifyLink(rawToken)), true)
+	if err := s.mailUserResult(ctx, u, email.VerificationMessage(u.FirstName, s.verifyLink(rawToken)), true); err != nil {
+		return s.internal(ctx, "resend_verification_email", err)
+	}
 	return nil
 }
 
