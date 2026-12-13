@@ -4,13 +4,16 @@ package email
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
 	"mime"
+	"net"
 	"net/mail"
 	"net/smtp"
 	"strings"
+	"time"
 
 	"paysplit/internal/ids"
 )
@@ -50,12 +53,13 @@ func (s *LogSender) Send(ctx context.Context, msg Message) error {
 
 // SMTPSender delivers through a STARTTLS-capable relay.
 type SMTPSender struct {
-	host     string
-	port     int
-	username string
-	password string
-	from     string
-	fromName string
+	host        string
+	port        int
+	username    string
+	password    string
+	from        string
+	fromAddress string
+	fromName    string
 }
 
 func NewSMTPSender(host string, port int, username, password, from, fromName string) (*SMTPSender, error) {
@@ -65,23 +69,27 @@ func NewSMTPSender(host string, port int, username, password, from, fromName str
 	if from == "" {
 		return nil, errors.New("EMAIL_FROM is required")
 	}
-	if _, err := mail.ParseAddress(from); err != nil {
+	fromParsed, err := mail.ParseAddress(from)
+	if err != nil {
 		return nil, fmt.Errorf("invalid EMAIL_FROM: %w", err)
 	}
-	return &SMTPSender{host: host, port: port, username: username, password: password, from: from, fromName: fromName}, nil
+	return &SMTPSender{
+		host: host, port: port, username: username, password: password,
+		from: from, fromAddress: fromParsed.Address, fromName: fromName,
+	}, nil
 }
 
 func (s *SMTPSender) Name() string { return "smtp" }
 
-func (s *SMTPSender) Send(_ context.Context, msg Message) error {
+func (s *SMTPSender) Send(ctx context.Context, msg Message) error {
 	to, err := mail.ParseAddress(strings.TrimSpace(msg.To))
 	if err != nil {
 		return fmt.Errorf("invalid recipient: %w", err)
 	}
 	subject := strings.NewReplacer("\r", " ", "\n", " ").Replace(msg.Subject)
-	fromHeader := s.from
+	fromHeader := s.fromAddress
 	if s.fromName != "" {
-		fromHeader = mime.QEncoding.Encode("utf-8", s.fromName) + " <" + s.from + ">"
+		fromHeader = mime.QEncoding.Encode("utf-8", s.fromName) + " <" + s.fromAddress + ">"
 	}
 	var b strings.Builder
 	b.WriteString("From: " + fromHeader + "\r\n")
@@ -98,12 +106,63 @@ func (s *SMTPSender) Send(_ context.Context, msg Message) error {
 		b.WriteString("Content-Type: text/plain; charset=utf-8\r\n\r\n" + msg.Text + "\r\n")
 	}
 	addr := fmt.Sprintf("%s:%d", s.host, s.port)
-	var auth smtp.Auth
-	if s.username != "" {
-		auth = smtp.PlainAuth("", s.username, s.password, s.host)
+	deliveryCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+
+	dialer := &net.Dialer{Timeout: 15 * time.Second}
+	var conn net.Conn
+	if s.port == 465 {
+		conn, err = tls.DialWithDialer(dialer, "tcp", addr, &tls.Config{ServerName: s.host, MinVersion: tls.VersionTLS12})
+	} else {
+		conn, err = dialer.DialContext(deliveryCtx, "tcp", addr)
 	}
-	if err := smtp.SendMail(addr, auth, s.from, []string{to.Address}, []byte(b.String())); err != nil {
-		return fmt.Errorf("smtp send: %w", err)
+	if err != nil {
+		return fmt.Errorf("smtp connect: %w", err)
+	}
+	if deadline, ok := deliveryCtx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
+
+	client, err := smtp.NewClient(conn, s.host)
+	if err != nil {
+		_ = conn.Close()
+		return fmt.Errorf("smtp greeting: %w", err)
+	}
+	defer client.Close()
+
+	if err := client.Hello("localhost"); err != nil {
+		return fmt.Errorf("smtp hello: %w", err)
+	}
+	if s.port != 465 {
+		if ok, _ := client.Extension("STARTTLS"); ok {
+			if err := client.StartTLS(&tls.Config{ServerName: s.host, MinVersion: tls.VersionTLS12}); err != nil {
+				return fmt.Errorf("smtp STARTTLS: %w", err)
+			}
+		}
+	}
+	if s.username != "" {
+		if err := client.Auth(smtp.PlainAuth("", s.username, s.password, s.host)); err != nil {
+			return fmt.Errorf("smtp auth: %w", err)
+		}
+	}
+	if err := client.Mail(s.fromAddress); err != nil {
+		return fmt.Errorf("smtp envelope sender: %w", err)
+	}
+	if err := client.Rcpt(to.Address); err != nil {
+		return fmt.Errorf("smtp recipient: %w", err)
+	}
+	writer, err := client.Data()
+	if err != nil {
+		return fmt.Errorf("smtp data: %w", err)
+	}
+	if _, err := writer.Write([]byte(b.String())); err != nil {
+		return fmt.Errorf("smtp write: %w", err)
+	}
+	if err := writer.Close(); err != nil {
+		return fmt.Errorf("smtp message: %w", err)
+	}
+	if err := client.Quit(); err != nil {
+		return fmt.Errorf("smtp quit: %w", err)
 	}
 	return nil
 }
