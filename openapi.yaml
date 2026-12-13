@@ -7,6 +7,8 @@ info:
     `{ success, data, error, meta }`; lists include `meta.page`.
     Monetary values are integer minor units (kobo for NGN).
 servers:
+  - url: https://paysplit-api-28vb.onrender.com
+    description: Live Render deployment
   - url: http://localhost:8080
     description: Local
 security:

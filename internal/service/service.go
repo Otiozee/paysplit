@@ -124,8 +124,10 @@ func (s *Service) mailUser(ctx context.Context, u *model.User, msg email.Message
 	}
 	msg.To = u.Email
 	if err := s.mail.Send(ctx, msg); err != nil {
-		s.log.WarnContext(ctx, "email delivery failed", slog.String("to", u.Email), slog.Any("error", err))
+		s.log.WarnContext(ctx, "email delivery failed", slog.String("to", u.Email), slog.String("subject", msg.Subject), slog.Any("error", err))
+		return
 	}
+	s.log.InfoContext(ctx, "email delivered", slog.String("to", u.Email), slog.String("subject", msg.Subject))
 }
 
 // ---- validation helpers ----
